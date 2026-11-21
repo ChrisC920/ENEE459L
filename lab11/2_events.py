@@ -342,16 +342,100 @@ def trade_sentence(trade: dict) -> str:
 #######################################################
 
 def k_of_n(flags, k: int, n: int) -> list:
-    pass
+    seq = _flags(flags, "flags")
+    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+        raise EventError(f"k is {k!r}.")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise EventError(f"n is {n!r}.")
+    if k > n:
+        raise EventError(f"k is {k} of n {n}.")
+    out = []
+    for i in range(len(seq)):
+        lo = max(0, i - n + 1)
+        out.append(sum(1 for v in seq[lo:i + 1] if v) >= k)
+    return out
+
 
 def hysteresis(values, enter: float, leave: float) -> list:
-    pass
+    scores = _scores(values, "values")
+    if isinstance(enter, bool) or not isinstance(enter, (int, float)):
+        raise EventError(f"enter is {enter!r}.")
+    if isinstance(leave, bool) or not isinstance(leave, (int, float)):
+        raise EventError(f"leave is {leave!r}.")
+    enter_v = float(enter)
+    leave_v = float(leave)
+    if enter_v < 0.0 or enter_v > 1.0 or leave_v < 0.0 or leave_v > 1.0:
+        raise EventError("enter and leave are scores in [0, 1].")
+    if leave_v > enter_v:
+        raise EventError(f"leave {leave_v} is above enter {enter_v}.")
+    active = False
+    out = []
+    for score in scores:
+        if active:
+            if score < leave_v:
+                active = False
+        elif score >= enter_v:
+            active = True
+        out.append(active)
+    return out
 
-def match_events(predicted_s, truth_s, collar_s: float) -> dict:
-    pass
 
 def refractory(flags, hop_s: float, refractory_s: float) -> list:
-    pass
+    seq = _flags(flags, "flags")
+    hop = float(hop_s)
+    mute = float(refractory_s)
+    if hop <= 0.0:
+        raise EventError(f"hop_s is {hop_s!r}.")
+    if mute < 0.0:
+        raise EventError(f"refractory_s is {refractory_s!r}.")
+    accepted = []
+    last_t = None
+    prev = False
+    for i, flag in enumerate(seq):
+        if flag and not prev:
+            t = i * hop
+            if last_t is None or (t - last_t) >= mute:
+                accepted.append(i)
+                last_t = t
+        prev = flag
+    return accepted
+
+
+def match_events(predicted_s, truth_s, collar_s: float) -> dict:
+    predicted = _times(predicted_s, "predicted_s")
+    truth = _times(truth_s, "truth_s")
+    if isinstance(collar_s, bool) or not isinstance(collar_s, (int, float)):
+        raise EventError(f"collar_s is {collar_s!r}.")
+    collar = float(collar_s)
+    if collar < 0.0:
+        raise EventError(f"collar_s is {collar_s!r}.")
+    used = set()
+    matches = []
+    for truth_t in truth:
+        best = None
+        for j, pred_t in enumerate(predicted):
+            if j in used:
+                continue
+            delta = pred_t - truth_t
+            if abs(delta) <= collar:
+                key = (abs(delta), pred_t, j)
+                if best is None or key < best[0]:
+                    best = (key, j, pred_t, delta)
+        if best is not None:
+            _, j, pred_t, delta = best
+            used.add(j)
+            matches.append({
+                "truth_s": truth_t,
+                "predicted_s": pred_t,
+                "delta_s": delta,
+            })
+    return {
+        "matches": matches,
+        "hits": len(matches),
+        "misses": len(truth) - len(matches),
+        "false_alarms": len(predicted) - len(matches),
+        "collar_s": collar,
+    }
 
 
 #######################################################
@@ -546,10 +630,7 @@ def main() -> int:
         return EXIT_MALFORMED
 
     # Remove the four null stage keys before writing the JSON file
-    null_stage_keys = {"stream", "scores", "timing", "quiet"}
-    output_doc = {k: v for k, v in session_doc.items() if k not in null_stage_keys}
-
-    args.output.write_text(json.dumps(output_doc, indent=2) + "\n", encoding="utf-8")
+    args.output.write_text(json.dumps(session_doc, indent=2) + "\n", encoding="utf-8")
     print(f"Saved Stage E events session JSON to {args.output}")
     return EXIT_OK
 

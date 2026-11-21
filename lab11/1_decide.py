@@ -260,11 +260,45 @@ def base_rate_sentence(pr: dict) -> str:
 #######################################################
 
 def confusion(values, labels, threshold: float) -> dict:
-    pass
+    scores = _score_list(values, "values")
+    t = _check_score(threshold, "threshold")
+    if len(labels) != len(scores):
+        raise DecideError(
+            f"labels has {len(labels)} entries and values has {len(scores)}."
+        )
+    tp = fp = tn = fn = 0
+    for i, (score, label) in enumerate(zip(scores, labels)):
+        if isinstance(label, bool) or label not in (0, 1):
+            raise DecideError(f"labels[{i}] is {label!r}; 0 or 1.")
+        pred = score >= t
+        if pred and label == 1:
+            tp += 1
+        elif pred and label == 0:
+            fp += 1
+        elif label == 0:
+            tn += 1
+        else:
+            fn += 1
+    return {"tp": tp, "fp": fp, "tn": tn, "fn": fn, "windows": len(scores)}
 
 
 def rates(cm: dict) -> dict:
-    pass
+    tp, fp, tn, fn = cm["tp"], cm["fp"], cm["tn"], cm["fn"]
+    tpr = tp / (tp + fn) if (tp + fn) else None
+    fpr = fp / (fp + tn) if (fp + tn) else None
+    precision = tp / (tp + fp) if (tp + fp) else None
+    recall = tpr
+    if precision is None or recall is None or precision + recall == 0:
+        f1 = None
+    else:
+        f1 = 2 * precision * recall / (precision + recall)
+    return {
+        "tpr": tpr,
+        "fpr": fpr,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+    }
 
 
 def precision_at_base_rate(
@@ -274,7 +308,32 @@ def precision_at_base_rate(
     positives_per_event: int,
     hop_s: float,
 ) -> dict:
-    pass
+    tpr_v = _check_score(tpr, "tpr")
+    fpr_v = _check_score(fpr, "fpr")
+    hop = _check_pos(hop_s, "hop_s")
+    if isinstance(events_per_hour, bool) or not isinstance(events_per_hour, int) or events_per_hour < 0:
+        raise DecideError(f"events_per_hour is {events_per_hour!r}.")
+    if isinstance(positives_per_event, bool) or not isinstance(positives_per_event, int) or positives_per_event < 0:
+        raise DecideError(f"positives_per_event is {positives_per_event!r}.")
+    decisions = SECONDS_PER_HOUR / hop
+    positives = events_per_hour * positives_per_event
+    if positives > decisions:
+        raise DecideError(
+            f"positives ({positives}) exceed decisions per hour ({decisions})."
+        )
+    negatives = decisions - positives
+    expected_tp = tpr_v * positives
+    expected_fp = fpr_v * negatives
+    denom = expected_tp + expected_fp
+    return {
+        "decisions_per_hour": decisions,
+        "positives": positives,
+        "negatives": negatives,
+        "expected_tp": expected_tp,
+        "expected_fp": expected_fp,
+        "precision": None if denom == 0 else expected_tp / denom,
+        "base_rate": positives / decisions,
+    }
 
 
 #######################################################
