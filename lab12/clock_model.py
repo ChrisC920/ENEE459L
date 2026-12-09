@@ -150,17 +150,72 @@ def rms_skew_ms(hop_ms: float, frame_ms_: float) -> float:
 
 
 def quantisation_floor(hop_ms: float, frame_ms_: float) -> dict[str, Any]:
-    pass
+    worst = worst_case_skew_ms(hop_ms, frame_ms_)
+    rms = rms_skew_ms(hop_ms, frame_ms_)
+    hop = _positive(hop_ms, "hop_ms")
+    frame = _positive(frame_ms_, "frame_ms")
+    hop_var = hop * hop
+    frame_var = frame * frame
+    if hop >= frame:
+        dominant = "hop"
+        share = hop_var / (hop_var + frame_var)
+    else:
+        dominant = "frame"
+        share = frame_var / (hop_var + frame_var)
+    return {
+        "worst_case_ms": worst,
+        "rms_ms": rms,
+        "ratio": worst / rms,
+        "dominant": dominant,
+        "dominant_share": share,
+    }
 
 
 def stamp_triple(capture_s: float, available_s: float,
                  decided_s: float) -> dict[str, float]:
-    pass
+    capture = _finite(capture_s, "capture_s")
+    available = _finite(available_s, "available_s")
+    decided = _finite(decided_s, "decided_s")
+    if available < capture or decided < available:
+        raise ClockError(
+            f"capture_s is {capture}, available_s is {available} and "
+            f"decided_s is {decided}. A pipeline decides after it has the "
+            "data and has the data after the world produced it."
+        )
+    return {
+        "capture_s": capture,
+        "available_s": available,
+        "decided_s": decided,
+        "to_available_ms": (available - capture) * MS_PER_S,
+        "to_decided_ms": (decided - available) * MS_PER_S,
+        "total_ms": (decided - capture) * MS_PER_S,
+    }
 
 
 def clock_agreement_ms(readings_a: Sequence[float],
                        readings_b: Sequence[float]) -> float:
-    pass
+    if isinstance(readings_a, (str, bytes)) or not hasattr(readings_a, "__iter__"):
+        raise ClockError(
+            f"readings_a is {readings_a!r}, which is not a sequence."
+        )
+    if isinstance(readings_b, (str, bytes)) or not hasattr(readings_b, "__iter__"):
+        raise ClockError(
+            f"readings_b is {readings_b!r}, which is not a sequence."
+        )
+    a = [_finite(v, f"readings_a[{i}]") for i, v in enumerate(readings_a)]
+    b = [_finite(v, f"readings_b[{i}]") for i, v in enumerate(readings_b)]
+    if not a or not b:
+        raise ClockError(
+            "clock readings are empty. Two processes have to have read the "
+            "same clock at least once before their disagreement has a size."
+        )
+    if len(a) != len(b):
+        raise ClockError(
+            f"{len(a)} readings against {len(b)}. The two lists are "
+            "simultaneous samples of one clock, so they have to be the same "
+            "length."
+        )
+    return max(abs(x - y) for x, y in zip(a, b)) * MS_PER_S
 
 
 def queue_ms(capture_s: float, available_s: float) -> float:

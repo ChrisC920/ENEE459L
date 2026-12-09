@@ -310,15 +310,45 @@ def residual_against_floor(residual_ms_: float, residual_rms_ms: float,
 
 
 def window_covers_residual(window_s: float, residual_ms_: float) -> dict[str, Any]:
-    pass
+    window_ms = _positive(window_s, "window_s") * MS_PER_S
+    residual = _positive(residual_ms_, "residual_ms")
+    margin = window_ms / residual
+    return {
+        "window_ms": window_ms,
+        "residual_ms": residual,
+        "margin": margin,
+        "covers": window_ms > residual,
+        "comfortable": margin >= COMFORTABLE_MARGIN,
+    }
 
 
 def coverage(half_width_ms: float, hop_ms: float, frame_ms: float) -> float:
-   pass
+    w = _nonneg(half_width_ms, "half_width_ms")
+    hop = _positive(hop_ms, "hop_ms")
+    frame = _positive(frame_ms, "frame_ms")
+    a = min(hop, frame)
+    b = max(hop, frame)
+    plateau = (b - a) / 2.0
+    full = (b + a) / 2.0
+    if w <= plateau:
+        return 2.0 * w / b
+    if w >= full:
+        return 1.0
+    return 1.0 - (full - w) ** 2 / (a * b)
 
 
 def coverage_knee(hop_ms: float, frame_ms: float) -> dict[str, float]:
-    pass
+    hop = _positive(hop_ms, "hop_ms")
+    frame = _positive(frame_ms, "frame_ms")
+    a = min(hop, frame)
+    b = max(hop, frame)
+    plateau = (b - a) / 2.0
+    full = (b + a) / 2.0
+    return {
+        "plateau_ends_ms": plateau,
+        "full_ms": full,
+        "coverage_at_plateau": 2.0 * plateau / b,
+    }
 
 
 def uncompensated_half_window_ms(skew_ms: float, residual_ms_: float) -> float:
