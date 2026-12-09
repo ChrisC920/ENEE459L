@@ -3,8 +3,8 @@ from __future__ import annotations
 import math
 from typing import Any, Iterable, Sequence
 
-from schema import SchemaError
-from soft import log_softmax_at, softmax_at
+from .schema import SchemaError
+from .soft import log_softmax_at, softmax_at
 
 # How far a declared alpha may sit from the balancing alpha before Stage C
 # stops calling them the same choice. Two percentage points: tighter than that
@@ -191,21 +191,123 @@ def balancing_alpha_table(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]
 def terms_at(teacher_logits: Sequence[float], student_logits: Sequence[float],
              label_index: int, T: float,
              tsq: bool = True) -> dict[str, Any]:
-    pass
+    bare = soft_term(teacher_logits, student_logits, T, tsq=False)
+    factor = tsq_factor(T)
+    soft = bare * factor if tsq else bare
+    hard = hard_term(student_logits, label_index)
+    return {
+        "soft": soft,
+        "hard": hard,
+        "kl": bare,
+        "tsq": factor,
+        "tsq_applied": bool(tsq),
+        "ratio": term_ratio(soft, hard),
+        "T": float(T),
+    }
 
 
 def epoch_terms(rows: Iterable[dict[str, Any]],
                 alpha: float) -> list[dict[str, Any]]:
-    pass
+    rows = list(rows)
+    if not rows:
+        raise SchemaError(
+            "epoch_terms called with no epoch records. The table is the "
+            "argument, and an empty one would read as a table with nothing "
+            "wrong in it."
+        )
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(rows):
+        for key in ("epoch", "soft", "hard"):
+            if key not in r:
+                raise SchemaError(
+                    f"epoch_terms row {i} has no {key!r}. These are stage_c "
+                    "epoch records; see schema.REQUIRED_STAGE_C_EPOCH."
+                )
+        s = float(r["soft"])
+        h = float(r["hard"])
+        parts = split(s, h, alpha)
+        out.append({
+            "epoch": int(r["epoch"]),
+            "soft": s,
+            "hard": h,
+            "ratio": term_ratio(s, h),
+            "soft_share": parts["soft_share"],
+            "hard_share": parts["hard_share"],
+            "total": parts["total"],
+            "balancing": balancing_alpha(s, h),
+            "even": parts["even"],
+        })
+    return out
 
 
 def ratio_trend(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
-    pass
+    rows = list(rows)
+    if len(rows) < 2:
+        raise SchemaError(
+            f"ratio_trend called with {len(rows)} epoch(s). The question is "
+            "whether the soft-to-hard ratio moves, and one record answers it "
+            "vacuously."
+        )
+    ratios: list[float] = []
+    epochs: list[int] = []
+    for i, r in enumerate(rows):
+        for key in ("epoch", "soft", "hard"):
+            if key not in r:
+                raise SchemaError(
+                    f"ratio_trend row {i} has no {key!r}. These are stage_c "
+                    "epoch records; see schema.REQUIRED_STAGE_C_EPOCH."
+                )
+        ratios.append(term_ratio(float(r["soft"]), float(r["hard"])))
+        epochs.append(int(r["epoch"]))
+    first = ratios[0]
+    last = ratios[-1]
+    if last < first:
+        direction = "toward the labels"
+    elif last > first:
+        direction = "toward the teacher"
+    else:
+        direction = "flat"
+    nonincreasing = all(
+        ratios[i] >= ratios[i + 1] for i in range(len(ratios) - 1)
+    )
+    nondecreasing = all(
+        ratios[i] <= ratios[i + 1] for i in range(len(ratios) - 1)
+    )
+    max_i = 0
+    min_i = 0
+    for i in range(1, len(ratios)):
+        if ratios[i] > ratios[max_i]:
+            max_i = i
+        if ratios[i] < ratios[min_i]:
+            min_i = i
+    return {
+        "n": len(rows),
+        "first": first,
+        "last": last,
+        "change": last - first,
+        "factor": last / first,
+        "direction": direction,
+        "monotone": nonincreasing or nondecreasing,
+        "max": ratios[max_i],
+        "max_epoch": epochs[max_i],
+        "min": ratios[min_i],
+        "min_epoch": epochs[min_i],
+    }
 
 
 def alpha_matches_split(alpha: float, soft: float, hard: float,
                         tol: float = SPLIT_TOL) -> dict[str, Any]:
-    pass
+    parts = split(soft, hard, alpha)
+    gap = abs(parts["soft_share"] - ASSUMED_SHARE)
+    return {
+        "matches": gap <= tol,
+        "declared": float(alpha),
+        "balancing": balancing_alpha(soft, hard),
+        "gap": gap,
+        "soft_share": parts["soft_share"],
+        "assumed_share": ASSUMED_SHARE,
+        "tol": float(tol),
+    }
 
 def main(output_path: str | Path = "blend_outputs.json") -> dict[str, Any]:
     """Run every function in blend.py and save the outputs to a JSON file."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from typing import Any, Iterable, Sequence
 
-from schema import TEMPERATURES_MIN, SchemaError
+from .schema import TEMPERATURES_MIN, SchemaError
 
 import json
 from pathlib import Path
@@ -186,22 +186,67 @@ def same_picture(gap_a: float, t_a: float, gap_b: float,
 
 
 def top_k_mass(probs: Sequence[float], k: int) -> float:
-    pass
+    values = [float(p) for p in probs]
+    if k < 1 or k > len(values):
+        raise SchemaError(
+            f"top_k_mass called with k={k} against {len(values)} probabilities. "
+            "k has to sit between 1 and the length of the vector."
+        )
+    ordered = sorted(values, reverse=True)
+    return float(sum(ordered[:k]))
 
 
 def truncate_top_k(probs: Sequence[float], k: int) -> dict[str, Any]:
-    pass
+    values = [float(p) for p in probs]
+    n = len(values)
+    if k < 1 or k > n:
+        raise SchemaError(
+            f"truncate_top_k called with k={k} against {n} probabilities. "
+            "k has to sit between 1 and the length of the vector."
+        )
+    order = sorted(range(n), key=lambda i: (-values[i], i))
+    kept = order[:k]
+    mass_kept = float(sum(values[i] for i in kept))
+    if mass_kept <= 0.0:
+        raise SchemaError(
+            f"truncate_top_k kept mass is {mass_kept}. The {k} largest "
+            "entries sum to nothing, so there is no distribution left to "
+            "renormalise."
+        )
+    out = [0.0] * n
+    for i in kept:
+        out[i] = values[i] / mass_kept
+    return {
+        "probs": out,
+        "kept": kept,
+        "mass_kept": mass_kept,
+        "renormalised": True,
+    }
 
 
 def temperature_row(logits: Sequence[float], T: float, label_index: int,
                     k: int) -> dict[str, Any]:
-    pass
+    probs = softmax_at(logits, T)
+    return {
+        "temperature": float(T),
+        "probs": probs,
+        "wrong_mass": wrong_class_mass(probs, label_index),
+        "entropy": entropy(probs),
+        "top_k_mass": top_k_mass(probs, k),
+    }
 
 
 def temperature_table(logits: Sequence[float],
                       temperatures: Iterable[float], label_index: int,
                       k: int) -> list[dict[str, Any]]:
-    pass
+    ts = list(temperatures)
+    if not ts:
+        raise SchemaError(
+            "temperature_table called with no temperatures. Stage B's table "
+            "is the argument, and an empty one would read as a table with "
+            "nothing wrong in it."
+        )
+    return [temperature_row(logits, t, label_index, k) for t in ts]
 
 
 def main(output_path: str | Path = "soft_outputs.json") -> dict[str, Any]:
